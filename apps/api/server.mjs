@@ -1,0 +1,38 @@
+// Local development only. Never deploy this Node entrypoint to Cloudflare.
+import { createServer } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { betterAuth } from 'better-auth';
+import { getMigrations } from 'better-auth/db/migration';
+import { create, own, search, InputError } from './profile.mjs';
+const origin='http://127.0.0.1:5173';
+const dir=new URL('../../.recap-local/',import.meta.url);mkdirSync(dir,{recursive:true,mode:0o700});
+const secretFile=new URL('auth-secret',dir);
+try{writeFileSync(secretFile,randomBytes(48).toString('base64url'),{mode:0o600,flag:'wx'});}catch(e){if(e.code!=='EEXIST')throw e;}
+const db=new DatabaseSync(fileURLToPath(new URL('recap.sqlite',dir)));db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;');
+const auth=betterAuth({database:db,baseURL:origin,secret:readFileSync(secretFile,'utf8'),trustedOrigins:[origin],emailAndPassword:{enabled:true,minPasswordLength:10,requireEmailVerification:true},emailVerification:{sendOnSignUp:true,sendOnSignIn:true,sendVerificationEmail:async({url})=>{console.log('\n[SOLO LOCAL] Abrí este enlace de verificación en tu navegador. No compartas el enlace:\n'+url+'\n');}},session:{expiresIn:60*60*24*14,updateAge:60*60*24},rateLimit:{enabled:true}});
+const migrations=await getMigrations(auth.options);await migrations.runMigrations();
+db.exec(readFileSync(new URL('./profile.sql',import.meta.url),'utf8'));
+function json(data,status=200){return Response.json(data,{status,headers:{'Cache-Control':'no-store'}});}
+async function route(req){const u=new URL(req.url);const path=u.pathname;
+ if(req.method==='GET'&&path==='/api/health')return json({ok:true,environment:'local',database:'sqlite'});
+ if(!['GET','HEAD','OPTIONS'].includes(req.method)&&req.headers.get('origin')!==origin)return json({error:'Origen no autorizado.'},403);
+ if(path.startsWith('/api/auth/')){const res=await auth.handler(req);const h=new Headers(res.headers);h.set('Cache-Control','no-store');return new Response(res.body,{status:res.status,headers:h});}
+ const session=await auth.api.getSession({headers:req.headers});if(!session?.user?.emailVerified)return json({error:'Iniciá sesión con correo verificado.'},401);
+ const uid=session.user.id;
+ if(path==='/api/profile'&&req.method==='GET')return json({profile:own(db,uid)});
+ if(path==='/api/profile'&&req.method==='POST'){try{return json({profile:create(db,uid,await req.json())},201);}catch(e){if(e instanceof InputError||e instanceof SyntaxError)return json({error:e instanceof InputError?e.message:'JSON inválido.'},400);throw e;}}
+ if(path==='/api/players'&&req.method==='GET'){if(!own(db,uid))return json({error:'Completá tu perfil.'},403);return json({players:search(db,u.searchParams.get('q'))});}
+ return json({error:'No disponible.'},404);
+}
+const server=createServer(async (req,res)=>{try{
+ let body=[];let size=0;for await(const b of req){size+=b.length;if(size>32768){res.writeHead(413);res.end();return;}body.push(b);}
+ const headers=new Headers();for(let i=0;i<req.rawHeaders.length;i+=2)headers.append(req.rawHeaders[i],req.rawHeaders[i+1]);
+ if(!req.url?.startsWith('/api/')||req.url.startsWith('//')){res.writeHead(404);res.end();return;}
+ const request=new Request(origin+req.url,{method:req.method,headers,body:['GET','HEAD'].includes(req.method)?undefined:Buffer.concat(body)});
+ const response=await route(request);const out=Object.fromEntries(response.headers);delete out['set-cookie'];const cookies=response.headers.getSetCookie();if(cookies.length)out['set-cookie']=cookies;
+ res.writeHead(response.status,out);res.end(Buffer.from(await response.arrayBuffer()));
+ }catch(e){console.error('Error local:',e?.name??'Error');if(!res.headersSent)res.writeHead(500,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({error:'Error interno de desarrollo.'}));}});
+server.listen(8787,'127.0.0.1',()=>console.log('RECAP API local: 127.0.0.1:8787 · sin conexión a Cloudflare. Usar cuentas ficticias.'));
