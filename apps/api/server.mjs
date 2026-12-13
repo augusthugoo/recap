@@ -8,7 +8,7 @@ import { betterAuth } from 'better-auth';
 import { getMigrations } from 'better-auth/db/migration';
 import { create, own, search, InputError } from './profile.mjs';
 const origin='http://127.0.0.1:5173';
-const dir=new URL('../../.recap-local/',import.meta.url);mkdirSync(dir,{recursive:true,mode:0o700});
+const dir=new URL('../../.recap-local/v03/',import.meta.url);mkdirSync(dir,{recursive:true,mode:0o700});
 const secretFile=new URL('auth-secret',dir);
 try{writeFileSync(secretFile,randomBytes(48).toString('base64url'),{mode:0o600,flag:'wx'});}catch(e){if(e.code!=='EEXIST')throw e;}
 const db=new DatabaseSync(fileURLToPath(new URL('recap.sqlite',dir)));db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;');

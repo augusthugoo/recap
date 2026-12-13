@@ -1,0 +1,31 @@
+{
+  "name": "recap-app-staging",
+  "account_id": "4e1923218739dc04682173b6f52524e9",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "ENABLE_CLOUD_API": "false",
+    "RECAP_ENV": "staging"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "recap-staging",
+      "database_id": "ff65d0d0-5e54-4d06-9ead-fe1945f22cc8"
+    }
+  ],
+  "assets": {
+    "directory": "../web/dist",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api",
+      "/api/*"
+    ],
+    "not_found_handling": "single-page-application"
+  }
+}
