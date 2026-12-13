@@ -1,0 +1,72 @@
+name: RECAP Cloud QA
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'validate (no Cloudflare writes) or provision-staging (disabled worker only)'
+        type: choice
+        options:
+          - validate
+          - provision-staging
+        default: validate
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: recap-cloud-qa
+  cancel-in-progress: false
+jobs:
+  qa:
+    if: github.repository == 'augusthugoo/recap' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - name: Checkout exact workflow commit
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Node for app validation
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f
+        with:
+          node-version: '22.16.0'
+      - name: Install pinned pnpm and validate app
+        run: |
+          corepack enable
+          corepack prepare pnpm@11.24.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm test
+          pnpm schema:cloud
+          pnpm typecheck
+          pnpm build
+          python3 ops/verify-cloud-qa.py
+      - name: Node for Wrangler only
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f
+        with:
+          node-version: '24'
+      - name: Install isolated pinned Wrangler
+        run: |
+          npm install --prefix "$RUNNER_TEMP/recap-cli" --no-save --no-package-lock wrangler@4.173.1
+          echo "$RUNNER_TEMP/recap-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Validate Worker bundle and local D1
+        run: |
+          wrangler --version
+          wrangler deploy --config apps/api/wrangler.staging.json --dry-run --outdir "$RUNNER_TEMP/recap-bundle"
+          wrangler d1 migrations apply DB --config apps/api/wrangler.staging.json --local --persist-to "$RUNNER_TEMP/recap-d1"
+          wrangler d1 migrations list DB --config apps/api/wrangler.staging.json --local --persist-to "$RUNNER_TEMP/recap-d1"
+      - name: Local workerd smoke checks (no real emails)
+        run: bash ops/worker-smoke.sh
+      - name: Provision staging only (explicit opt-in)
+        if: inputs.mode == 'provision-staging'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.RECAP_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: '4e1923218739dc04682173b6f52524e9'
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo 'Missing RECAP_CLOUDFLARE_TOKEN'; exit 1; }
+          python3 ops/verify-cloud-qa.py
+          wrangler d1 migrations apply DB --config apps/api/wrangler.staging.json --remote
+          wrangler d1 migrations list DB --config apps/api/wrangler.staging.json --remote
+          wrangler deploy --config apps/api/wrangler.staging.json
+          echo 'Staging provisioned with API and public routes disabled. No production deployment.'
