@@ -1,0 +1,14 @@
+{
+  "name": "recap",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.24.0",
+  "engines": {
+    "node": "22.16.x"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @recap/web dev",
+    "build": "pnpm --filter @recap/web build",
+    "typecheck": "pnpm --filter @recap/web typecheck"
+  }
+}
