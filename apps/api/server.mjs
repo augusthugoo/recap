@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { betterAuth } from 'better-auth';
 import { getMigrations } from 'better-auth/db/migration';
 import { create, own, search, InputError } from './profile.mjs';
+import { submit, decide, detail, list, pendingCount, MatchError } from './matches-local.mjs';
 const origin='http://127.0.0.1:5173';
 const dir=new URL('../../.recap-local/v03/',import.meta.url);mkdirSync(dir,{recursive:true,mode:0o700});
 const secretFile=new URL('auth-secret',dir);
@@ -15,6 +16,7 @@ const db=new DatabaseSync(fileURLToPath(new URL('recap.sqlite',dir)));db.exec('P
 const auth=betterAuth({database:db,baseURL:origin,secret:readFileSync(secretFile,'utf8'),trustedOrigins:[origin],emailAndPassword:{enabled:true,minPasswordLength:10,requireEmailVerification:true},emailVerification:{sendOnSignUp:true,sendOnSignIn:true,sendVerificationEmail:async({url})=>{console.log('\n[SOLO LOCAL] Abrí este enlace de verificación en tu navegador. No compartas el enlace:\n'+url+'\n');}},session:{expiresIn:60*60*24*14,updateAge:60*60*24},rateLimit:{enabled:true}});
 const migrations=await getMigrations(auth.options);await migrations.runMigrations();
 db.exec(readFileSync(new URL('./profile.sql',import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('./matches-local.sql',import.meta.url),'utf8'));
 function json(data,status=200){return Response.json(data,{status,headers:{'Cache-Control':'no-store'}});}
 async function route(req){const u=new URL(req.url);const path=u.pathname;
  if(req.method==='GET'&&path==='/api/health')return json({ok:true,environment:'local',database:'sqlite'});
@@ -25,6 +27,14 @@ async function route(req){const u=new URL(req.url);const path=u.pathname;
  if(path==='/api/profile'&&req.method==='GET')return json({profile:own(db,uid)});
  if(path==='/api/profile'&&req.method==='POST'){try{return json({profile:create(db,uid,await req.json())},201);}catch(e){if(e instanceof InputError||e instanceof SyntaxError)return json({error:e instanceof InputError?e.message:'JSON inválido.'},400);throw e;}}
  if(path==='/api/players'&&req.method==='GET'){if(!own(db,uid))return json({error:'Completá tu perfil.'},403);return json({players:search(db,u.searchParams.get('q'))});}
+ try {
+ if(path==='/api/matches'&&req.method==='POST'){const result=submit(db,uid,req.headers.get('idempotency-key'),await req.json());return json(result,result.replayed?200:201);}
+ if(path==='/api/matches'&&req.method==='GET')return json(list(db,uid,u.searchParams.get('cursor')));
+ if(path==='/api/matches/pending-count'&&req.method==='GET')return json({count:pendingCount(db,uid)});
+ const match=/^\/api\/matches\/([a-f0-9-]{36})(\/decision)?$/.exec(path);
+ if(match&&req.method==='GET'&&!match[2])return json({match:detail(db,uid,match[1])});
+ if(match&&req.method==='POST'&&match[2]){const body=await req.json();if(typeof body?.viewerCode!=='string')return json({error:'Recargá la página antes de responder.'},400);return json({match:decide(db,uid,match[1],body.decision,Date.now(),body.viewerCode)});}
+ }catch(e){if(e instanceof MatchError||e instanceof SyntaxError)return json({error:e instanceof MatchError?e.message:'JSON inválido.'},e instanceof MatchError?e.status:400);throw e;}
  return json({error:'No disponible.'},404);
 }
 const server=createServer(async (req,res)=>{try{

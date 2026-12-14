@@ -11,7 +11,7 @@
     "build": "pnpm --filter @recap/web build",
     "typecheck": "pnpm --filter @recap/web typecheck",
     "dev:api": "pnpm --filter @recap/api dev",
-    "test": "node --test apps/api/profile.test.mjs apps/api/cloud.test.mjs",
+    "test": "node --test apps/api/profile.test.mjs apps/api/cloud.test.mjs apps/api/matches-local.test.mjs",
     "schema:cloud": "node apps/api/generate-cloud-schema.mjs"
   }
 }
