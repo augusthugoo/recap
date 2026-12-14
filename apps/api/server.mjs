@@ -1,15 +1,19 @@
 // Local development only. Never deploy this Node entrypoint to Cloudflare.
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { betterAuth } from 'better-auth';
 import { getMigrations } from 'better-auth/db/migration';
 import { create, own, search, InputError } from './profile.mjs';
 import { submit, decide, detail, list, pendingCount, MatchError } from './matches-local.mjs';
+import {processEngine,getRating,voidStatus,requestVoid,voteVoid,notices,markNotice,pendingVoids,annotateMatches} from './engine-local.mjs';
 const origin='http://127.0.0.1:5173';
-const dir=new URL('../../.recap-local/v03/',import.meta.url);mkdirSync(dir,{recursive:true,mode:0o700});
+const qa=process.env.RECAP_QA==='1';
+const dir=new URL(qa?'../../.recap-local/qa06/':'../../.recap-local/v03/',import.meta.url);
+if(qa&&!existsSync(new URL('ready',dir)))throw Error('Ejecutá pnpm qa:seed primero; QA incompleto.');
+mkdirSync(dir,{recursive:true,mode:0o700});
 const secretFile=new URL('auth-secret',dir);
 try{writeFileSync(secretFile,randomBytes(48).toString('base64url'),{mode:0o600,flag:'wx'});}catch(e){if(e.code!=='EEXIST')throw e;}
 const db=new DatabaseSync(fileURLToPath(new URL('recap.sqlite',dir)));db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;');
@@ -17,6 +21,9 @@ const auth=betterAuth({database:db,baseURL:origin,secret:readFileSync(secretFile
 const migrations=await getMigrations(auth.options);await migrations.runMigrations();
 db.exec(readFileSync(new URL('./profile.sql',import.meta.url),'utf8'));
 db.exec(readFileSync(new URL('./matches-local.sql',import.meta.url),'utf8'));
+db.exec(readFileSync(new URL('./engine-local.sql',import.meta.url),'utf8'));
+let scheduled=false;function scheduleEngine(){if(scheduled)return;scheduled=true;setImmediate(()=>{scheduled=false;try{processEngine(db);}catch(e){console.error('Motor local pendiente; reiniciá la API para reintentar:',e?.name??'Error');}});}
+scheduleEngine();
 function json(data,status=200){return Response.json(data,{status,headers:{'Cache-Control':'no-store'}});}
 async function route(req){const u=new URL(req.url);const path=u.pathname;
  if(req.method==='GET'&&path==='/api/health')return json({ok:true,environment:'local',database:'sqlite'});
@@ -28,12 +35,18 @@ async function route(req){const u=new URL(req.url);const path=u.pathname;
  if(path==='/api/profile'&&req.method==='POST'){try{return json({profile:create(db,uid,await req.json())},201);}catch(e){if(e instanceof InputError||e instanceof SyntaxError)return json({error:e instanceof InputError?e.message:'JSON inválido.'},400);throw e;}}
  if(path==='/api/players'&&req.method==='GET'){if(!own(db,uid))return json({error:'Completá tu perfil.'},403);return json({players:search(db,u.searchParams.get('q'))});}
  try {
+ if(path==='/api/rating'&&req.method==='GET')return json(getRating(db,uid,u.searchParams.get('code'),u.searchParams.get('mode')));
+ if(path==='/api/notices'&&req.method==='GET')return json(notices(db,uid));
+ if(path==='/api/notices/read'&&req.method==='POST'){const b=await req.json();if(typeof b.viewerCode!=='string'||typeof b.key!=='string')return json({error:'Datos inválidos.'},400);return json(markNotice(db,uid,b.key,b.viewerCode));}
+ const vr=/^\/api\/matches\/([a-f0-9-]{36})\/void$/.exec(path);
+ if(vr&&req.method==='GET')return json(voidStatus(db,uid,vr[1]));
+ if(vr&&req.method==='POST'){const b=await req.json();if(typeof b.viewerCode!=='string')return json({error:'Identidad inválida.'},400);const r=b.requestId?voteVoid(db,uid,vr[1],b.requestId,b.decision,b.viewerCode):requestVoid(db,uid,vr[1],b.viewerCode);scheduleEngine();return json(r);}
  if(path==='/api/matches'&&req.method==='POST'){const result=submit(db,uid,req.headers.get('idempotency-key'),await req.json());return json(result,result.replayed?200:201);}
- if(path==='/api/matches'&&req.method==='GET')return json(list(db,uid,u.searchParams.get('cursor')));
- if(path==='/api/matches/pending-count'&&req.method==='GET')return json({count:pendingCount(db,uid)});
+ if(path==='/api/matches'&&req.method==='GET'){const r=list(db,uid,u.searchParams.get('cursor'));return json({...r,items:annotateMatches(db,r.items)});}
+ if(path==='/api/matches/pending-count'&&req.method==='GET')return json({count:pendingCount(db,uid)+pendingVoids(db,uid)});
  const match=/^\/api\/matches\/([a-f0-9-]{36})(\/decision)?$/.exec(path);
- if(match&&req.method==='GET'&&!match[2])return json({match:detail(db,uid,match[1])});
- if(match&&req.method==='POST'&&match[2]){const body=await req.json();if(typeof body?.viewerCode!=='string')return json({error:'Recargá la página antes de responder.'},400);return json({match:decide(db,uid,match[1],body.decision,Date.now(),body.viewerCode)});}
+ if(match&&req.method==='GET'&&!match[2])return json({match:annotateMatches(db,[detail(db,uid,match[1])])[0]});
+ if(match&&req.method==='POST'&&match[2]){const body=await req.json();if(typeof body?.viewerCode!=='string')return json({error:'Recargá la página antes de responder.'},400);const m=decide(db,uid,match[1],body.decision,Date.now(),body.viewerCode);if(m.status==='accepted')scheduleEngine();return json({match:m});}
  }catch(e){if(e instanceof MatchError||e instanceof SyntaxError)return json({error:e instanceof MatchError?e.message:'JSON inválido.'},e instanceof MatchError?e.status:400);throw e;}
  return json({error:'No disponible.'},404);
 }
@@ -45,4 +58,4 @@ const server=createServer(async (req,res)=>{try{
  const response=await route(request);const out=Object.fromEntries(response.headers);delete out['set-cookie'];const cookies=response.headers.getSetCookie();if(cookies.length)out['set-cookie']=cookies;
  res.writeHead(response.status,out);res.end(Buffer.from(await response.arrayBuffer()));
  }catch(e){console.error('Error local:',e?.name??'Error');if(!res.headersSent)res.writeHead(500,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({error:'Error interno de desarrollo.'}));}});
-server.listen(8787,'127.0.0.1',()=>console.log('RECAP API local: 127.0.0.1:8787 · sin conexión a Cloudflare. Usar cuentas ficticias.'));
+server.listen(8787,'127.0.0.1',()=>console.log('RECAP API local: 127.0.0.1:8787 · '+(qa?'QA aislado':'v03')+' · sin conexión a Cloudflare. Usar cuentas ficticias.'));

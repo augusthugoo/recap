@@ -1,6 +1,6 @@
 {
   "name": "recap",
-  "version": "0.3.0",
+  "version": "0.6.0",
   "private": true,
   "packageManager": "pnpm@11.24.0",
   "engines": {
@@ -11,7 +11,9 @@
     "build": "pnpm --filter @recap/web build",
     "typecheck": "pnpm --filter @recap/web typecheck",
     "dev:api": "pnpm --filter @recap/api dev",
-    "test": "node --test apps/api/profile.test.mjs apps/api/cloud.test.mjs apps/api/matches-local.test.mjs",
-    "schema:cloud": "node apps/api/generate-cloud-schema.mjs"
+    "test": "node --test apps/api/profile.test.mjs apps/api/cloud.test.mjs apps/api/matches-local.test.mjs apps/api/engine-local.test.mjs",
+    "schema:cloud": "node apps/api/generate-cloud-schema.mjs",
+    "qa:seed": "node apps/api/qa-seed.mjs",
+    "dev:qa": "RECAP_QA=1 pnpm --filter @recap/api dev"
   }
 }
