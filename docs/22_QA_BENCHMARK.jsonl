@@ -1,0 +1,4 @@
+{"players":50,"matches":500,"totalMs":262.4564279999999,"p95Ms":2.599540999999988,"jsonBytes":148196,"covarianceFloat64Bytes":30600,"serializeRestoreMs":12.614451999999972,"replayEqual":true}
+{"players":100,"matches":1000,"totalMs":240.6929140000011,"p95Ms":1.1404480000001058,"jsonBytes":471285,"covarianceFloat64Bytes":121200,"serializeRestoreMs":20.597120000000018,"replayEqual":true}
+{"players":250,"matches":5000,"totalMs":5807.138146000005,"p95Ms":3.1057459999999537,"jsonBytes":2600821,"covarianceFloat64Bytes":753000,"serializeRestoreMs":129.45715399999972,"replayEqual":null}
+{"players":500,"matches":1500,"totalMs":6227.69209299997,"p95Ms":8.425702000000456,"jsonBytes":8779562,"covarianceFloat64Bytes":3006000,"serializeRestoreMs":500.0533030000006,"replayEqual":null}
